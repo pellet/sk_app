@@ -339,6 +339,11 @@ static bool ska_web_on_visibility(int event_type, const EmscriptenVisibilityChan
 	event.timestamp = ska_time_get_elapsed_ms();
 	event.type      = e->hidden ? ska_event_app_background : ska_event_app_foreground;
 	ska_post_event(&event);
+
+	// A hidden page hides every canvas on it
+	for (uint32_t i = 0; i < SKA_MAX_WINDOWS; i++) {
+		if (g_ska.windows[i]) ska_window_set_occluded(g_ska.windows[i], e->hidden);
+	}
 	return false;
 }
 

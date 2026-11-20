@@ -301,6 +301,7 @@ struct ska_window_t {
 	bool should_close;
 	bool is_visible;
 	bool is_fullscreen; // Live platform-reported state, not the last request
+	bool is_occluded;   // Platform stopped showing it, change through ska_window_set_occluded
 	bool has_focus;
 	bool mouse_inside;
 
@@ -309,6 +310,7 @@ struct ska_window_t {
 	HWND hwnd;
 	HDC hdc;
 	bool tracking_mouse_leave;
+	uint32_t        size_state;      // Last SIZE_RESTORED/MINIMIZED/MAXIMIZED, so only changes are reported
 	DWORD           saved_style;     // Window style before fullscreen
 	WINDOWPLACEMENT saved_placement; // Windowed placement before fullscreen
 #endif
@@ -322,6 +324,9 @@ struct ska_window_t {
 	bool         x_sync_pending; // Sync request seen, awaiting its ConfigureNotify
 	bool         x_sync_ack;     // Configure handled, counter update due next pump
 	uint64_t     x_vblank_ns;    // Last Present NotifyMSC, raw clock
+	bool         x_wm_hidden;    // _NET_WM_STATE_HIDDEN, the WM's minimized
+	bool         x_wm_unmapped;  // Unmapped by the WM rather than ska_window_hide
+	bool         x_obscured;     // VisibilityFullyObscured, only seen without a compositor
 	#endif
 	struct ska_wl_window_t* wl; // Wayland backend state, see ska_wayland.c
 #endif
@@ -505,6 +510,7 @@ typedef struct ska_state_t {
 	Atom wm_delete_window;
 	Atom net_wm_state;
 	Atom net_wm_state_fullscreen;
+	Atom net_wm_state_hidden;
 	Atom net_wm_state_maximized_vert;
 	Atom net_wm_state_maximized_horz;
 	Atom net_wm_sync_request;
@@ -553,6 +559,8 @@ void ska_set_error(const char* fmt, ...);
 ska_window_t* ska_window_alloc(void);
 void ska_window_free(ska_window_t* ref_window);
 void ska_post_event(const ska_event_t* event);
+// Posts ska_event_window_occluded or _exposed when the state actually changes
+void ska_window_set_occluded(ska_window_t* ref_window, bool occluded);
 
 // Names per-app storage. app_id, or "sk_app" when that is NULL.
 const char* ska_app_name(void);

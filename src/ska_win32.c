@@ -278,16 +278,19 @@ static LRESULT CALLBACK ska_win32_window_proc(HWND hwnd, UINT msg, WPARAM wparam
 				int32_t width = LOWORD(lparam);
 				int32_t height = HIWORD(lparam);
 
-				if (wparam == SIZE_MINIMIZED) {
-					event.type = ska_event_window_minimized;
-					event.window.window_id = window->id;
-					ska_post_event(&event);
-				} else if (wparam == SIZE_MAXIMIZED) {
-					event.type = ska_event_window_maximized;
-					event.window.window_id = window->id;
-					ska_post_event(&event);
-				} else if (wparam == SIZE_RESTORED) {
-					event.type = ska_event_window_restored;
+				// Every plain resize also arrives as SIZE_RESTORED, so only a
+				// change of state is reported. SIZE_MAXSHOW and SIZE_MAXHIDE
+				// reach popups about other windows, and are skipped.
+				bool is_state = wparam == SIZE_MINIMIZED || wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED;
+				if (is_state && wparam != window->size_state) {
+					window->size_state = (uint32_t)wparam;
+					// Minimized is the only hidden state Win32 reports
+					ska_window_set_occluded(window, wparam == SIZE_MINIMIZED);
+
+					event.type =
+						wparam == SIZE_MINIMIZED ? ska_event_window_minimized :
+						wparam == SIZE_MAXIMIZED ? ska_event_window_maximized :
+						                           ska_event_window_restored;
 					event.window.window_id = window->id;
 					ska_post_event(&event);
 				}

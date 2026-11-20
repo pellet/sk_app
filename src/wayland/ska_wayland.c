@@ -29,6 +29,9 @@
 // fractional-scale-v1 reports scale as 120ths, so 120 is 100% and 180 is 150%.
 #define SKA_WL_SCALE_UNIT 120
 
+// LIBDECOR_WINDOW_STATE_SUSPENDED, which libdecor 0.1 headers lack
+#define SKA_DECOR_STATE_SUSPENDED (1 << 7)
+
 // ============================================================================
 // State
 // ============================================================================
@@ -511,18 +514,21 @@ static void ska_wl_toplevel_configure(void* data, struct xdg_toplevel* toplevel,
 	win->pending_width  = width;
 	win->pending_height = height;
 
-	bool maximized = false;
+	bool maximized  = false;
 	bool fullscreen = false;
-	bool activated = false;
+	bool activated  = false;
+	bool suspended  = false;
 	uint32_t* state;
 	wl_array_for_each(state, states) {
 		switch (*state) {
 			case XDG_TOPLEVEL_STATE_MAXIMIZED:  maximized  = true; break;
 			case XDG_TOPLEVEL_STATE_FULLSCREEN: fullscreen = true; break;
 			case XDG_TOPLEVEL_STATE_ACTIVATED:  activated  = true; break;
+			case XDG_TOPLEVEL_STATE_SUSPENDED:  suspended  = true; break;
 			default: break;
 		}
 	}
+	ska_window_set_occluded(win->owner, suspended);
 
 	if (activated != win->activated) {
 		win->owner->has_focus = activated;
@@ -545,9 +551,14 @@ static void ska_wl_toplevel_close(void* data, struct xdg_toplevel* toplevel) {
 	ska_wl_post_window_event(win->owner, ska_event_window_close, 0, 0);
 }
 
+static void ska_wl_toplevel_configure_bounds(void* d, struct xdg_toplevel* t, int32_t w, int32_t h) { (void)d; (void)t; (void)w; (void)h; }
+static void ska_wl_toplevel_wm_capabilities(void* d, struct xdg_toplevel* t, struct wl_array* c)   { (void)d; (void)t; (void)c; }
+
 static const struct xdg_toplevel_listener k_toplevel_listener = {
-	.configure = ska_wl_toplevel_configure,
-	.close     = ska_wl_toplevel_close,
+	.configure        = ska_wl_toplevel_configure,
+	.close            = ska_wl_toplevel_close,
+	.configure_bounds = ska_wl_toplevel_configure_bounds,
+	.wm_capabilities  = ska_wl_toplevel_wm_capabilities,
 };
 
 // ============================================================================
@@ -1025,7 +1036,9 @@ static void ska_wl_registry_global(void* data, struct wl_registry* registry, uin
 		wl->seat = wl_registry_bind(registry, name, &wl_seat_interface, bind_version);
 		wl_seat_add_listener(wl->seat, &k_seat_listener, NULL);
 	} else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
-		wl->wm_base = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
+		// Version 6 for the suspended state, which is how a hidden window is reported
+		uint32_t bind_version = version < 6 ? version : 6;
+		wl->wm_base = wl_registry_bind(registry, name, &xdg_wm_base_interface, bind_version);
 		xdg_wm_base_add_listener(wl->wm_base, &k_wm_base_listener, NULL);
 	} else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0) {
 		wl->decoration_manager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
@@ -1282,6 +1295,7 @@ static void ska_wl_decor_frame_configure(struct libdecor_frame* frame, struct li
 		bool activated = (state & LIBDECOR_WINDOW_STATE_ACTIVE) != 0;
 		win->maximized           = (state & LIBDECOR_WINDOW_STATE_MAXIMIZED)  != 0;
 		window->is_fullscreen    = (state & LIBDECOR_WINDOW_STATE_FULLSCREEN) != 0;
+		ska_window_set_occluded(window, (state & SKA_DECOR_STATE_SUSPENDED) != 0);
 		if (activated != win->activated) {
 			win->activated    = activated;
 			window->has_focus = activated;

@@ -314,6 +314,14 @@ static void ska_macos_display_link_follow(ska_window_t* window) {
 	ska_post_event(&event);
 }
 
+// Covers minimized, fully covered, another Space, and a locked screen, where
+// CAMetalLayer's nextDrawable would otherwise stall the app.
+- (void)windowDidChangeOcclusionState:(NSNotification*)notification {
+	if (!self.window) return;
+	NSWindow* nswindow = (NSWindow*)self.window->ns_window;
+	ska_window_set_occluded(self.window, ([nswindow occlusionState] & NSWindowOcclusionStateVisible) == 0);
+}
+
 - (void)windowDidDeminiaturize:(NSNotification*)notification {
 	if (!self.window) return;
 

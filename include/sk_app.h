@@ -456,6 +456,31 @@ SKA_API void ska_window_set_fullscreen(ska_window_t* ref_window, bool fullscreen
 // @return true if the window currently covers its output
 SKA_API bool ska_window_get_fullscreen(const ska_window_t* window);
 
+// Whether the platform has stopped showing the window: minimized, fully
+// covered, on another workspace, or behind a locked screen. Apps should stop
+// presenting while this is true, since a swapchain may then block until the
+// window is shown again. ska_event_window_occluded and
+// ska_event_window_exposed report each change. The surface stays valid, so
+// rendering resumes with no recreation, unlike ska_event_window_hidden.
+//
+// Which cases are reported depends on the platform:
+// - Linux/Wayland: the compositor's xdg_toplevel suspended state. KDE sends
+//   it when the window is minimized, off desktop, or the screen locks. GNOME
+//   sends it 3 seconds after the window is hidden, and a FIFO swapchain can
+//   block during that gap. Compositors without it (sway, GNOME before 45)
+//   report nothing.
+// - Linux/X11: minimized (_NET_WM_STATE_HIDDEN), unmapped by the window
+//   manager, or fully covered when no compositor is running
+// - Win32: minimized
+// - macOS: NSWindow occlusion, covering every case above
+// - Web: the page is hidden
+// - Android: the native window is destroyed, which Android does whenever
+//   the app can't be seen. A paused app may still be on screen.
+//
+// @param window Window handle
+// @return true while the window can't be seen
+SKA_API bool ska_window_get_occluded(const ska_window_t* window);
+
 // Raise window above other windows.
 // Brings window to front and gives it input focus.
 // On X11, also calls XSetInputFocus() to ensure keyboard events are received.
@@ -499,6 +524,8 @@ typedef enum ska_event_ {
 	ska_event_window_focus_lost,
 	ska_event_window_close,
 	ska_event_window_dpi_changed, // DPI/scale factor changed (e.g., moved to different monitor)
+	ska_event_window_occluded,    // Window can't be seen, stop rendering, see ska_window_get_occluded
+	ska_event_window_exposed,     // Window can be seen again, resume rendering
 
 	// Keyboard events
 	ska_event_key_down,

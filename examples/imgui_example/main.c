@@ -128,7 +128,7 @@ int32_t main(int argc, char** argv) {
 	skr_surface_t surface = {0};
 	skr_vec2i_t   drawable = {0};
 	ska_window_get_drawable_size(window, &drawable.x, &drawable.y);
-	if (skr_surface_create(vk_surface, drawable, &surface) != skr_err_success || surface.surface == VK_NULL_HANDLE) {
+	if (skr_surface_create((skr_surface_info_t){ .native_surface = vk_surface, .size = drawable }, &surface) != skr_err_success || !skr_surface_is_valid(&surface)) {
 		skr_log(skr_log_critical, "Failed to create sk_renderer surface!");
 		vkDestroySurfaceKHR(skr_get_vk_instance(), vk_surface, NULL);
 		skr_shutdown();
@@ -235,7 +235,7 @@ int32_t main(int argc, char** argv) {
 					}
 					skr_vec2i_t shown_size = {0};
 					ska_window_get_drawable_size(window, &shown_size.x, &shown_size.y);
-					if (skr_surface_create(vk_surface, shown_size, &surface) != skr_err_success) {
+					if (skr_surface_create((skr_surface_info_t){ .native_surface = vk_surface, .size = shown_size }, &surface) != skr_err_success) {
 						fprintf(stderr, "Failed to recreate skr_surface\n");
 						vkDestroySurfaceKHR(skr_get_vk_instance(), vk_surface, NULL);
 						running = false;
@@ -276,8 +276,9 @@ int32_t main(int argc, char** argv) {
 			}
 		}
 
-		// Skip rendering when the native window is gone (screen off, etc.)
-		if (!skr_surface_is_valid(&surface)) {
+		// Skip rendering when the native window is gone (screen off, etc.), or
+		// can't be seen, where presenting may block until it's shown again.
+		if (!skr_surface_is_valid(&surface) || ska_window_get_occluded(window)) {
 			ska_time_sleep(16);
 			continue;
 		}

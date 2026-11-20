@@ -634,6 +634,7 @@ SKA_API void ska_android_on_window_created(void *native_window) {
 	ev.type             = ska_event_window_shown;
 	ev.window.window_id = window->id;
 	ska_post_event(&ev);
+	ska_window_set_occluded(window, false);
 
 	ska_log(ska_log_info, "Android window created: %dx%d at (%d,%d) (dpi_scale=%.2f)",
 		width, height, window->x, window->y, window->dpi_scale);
@@ -646,7 +647,11 @@ SKA_API void ska_android_on_window_destroyed(void) {
 	ska_window_t *window = g_ska.windows[0];
 	if (!window) return;
 
+	// Android destroys the window whenever the app can't be seen, and only
+	// then, so this is its occlusion signal. Pause isn't, since split-screen
+	// and picture-in-picture apps stay on screen while paused.
 	window->is_visible = false;
+	ska_window_set_occluded(window, true);
 
 	ska_event_t ev = {0};
 	ev.timestamp        = (uint32_t)ska_time_get_elapsed_ms();

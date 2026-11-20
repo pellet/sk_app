@@ -486,6 +486,21 @@ SKA_API bool ska_window_get_fullscreen(const ska_window_t* window) {
 	return window ? window->is_fullscreen : false;
 }
 
+SKA_API bool ska_window_get_occluded(const ska_window_t* window) {
+	return window ? window->is_occluded : false;
+}
+
+void ska_window_set_occluded(ska_window_t* ref_window, bool occluded) {
+	if (ref_window->is_occluded == occluded) return;
+	ref_window->is_occluded = occluded;
+
+	ska_event_t event = {0};
+	event.timestamp        = ska_time_get_elapsed_ms();
+	event.type             = occluded ? ska_event_window_occluded : ska_event_window_exposed;
+	event.window.window_id = ref_window->id;
+	ska_post_event(&event);
+}
+
 SKA_API void ska_window_raise(ska_window_t* ref_window) {
 	if (!ref_window) return;
 	ska_platform_window_raise(ref_window);

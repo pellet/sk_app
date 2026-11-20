@@ -400,6 +400,10 @@ static void test_window_creation(ska_window_t** out_window) {
 		(flags & ska_window_resizable) != 0);
 	TEST_ASSERT("ska_window_get_flags omits unset flags",
 		(flags & ska_window_fullscreen) == 0);
+
+	// A fresh window on screen has had no reason to be occluded yet
+	TEST_ASSERT("ska_window_get_occluded is false for a new window",
+		!ska_window_get_occluded(window));
 }
 
 static void test_window_geometry(ska_window_t* window) {

@@ -121,6 +121,7 @@ static bool ska_linux_ensure_x_display(void) {
 	g_ska.wm_delete_window            = XInternAtom(display, "WM_DELETE_WINDOW", False);
 	g_ska.net_wm_state                = XInternAtom(display, "_NET_WM_STATE", False);
 	g_ska.net_wm_state_fullscreen     = XInternAtom(display, "_NET_WM_STATE_FULLSCREEN", False);
+	g_ska.net_wm_state_hidden         = XInternAtom(display, "_NET_WM_STATE_HIDDEN", False);
 	g_ska.net_wm_state_maximized_vert = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
 	g_ska.net_wm_state_maximized_horz = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
 	g_ska.net_wm_sync_request         = XInternAtom(display, "_NET_WM_SYNC_REQUEST", False);
@@ -193,6 +194,7 @@ bool ska_x11_window_create(
 					FocusChangeMask |
 					StructureNotifyMask |
 					PropertyChangeMask |
+					VisibilityChangeMask |
 					ExposureMask;
 	wa.colormap = XCreateColormap(g_ska.x_display, g_ska.x_root,
 								   DefaultVisual(g_ska.x_display, g_ska.x_screen),
@@ -455,28 +457,31 @@ void ska_x11_window_minimize(ska_window_t* ref_window) {
 
 // The WM owns _NET_WM_STATE, so the property is the live answer to whether a
 // fullscreen request was granted, refused, or undone behind our back.
-static bool ska_x11_read_fullscreen(Window xwindow) {
+static void ska_x11_read_wm_state(Window xwindow, bool* out_fullscreen, bool* out_hidden) {
 	Atom           type      = None;
 	int            format    = 0;
 	unsigned long  count     = 0;
 	unsigned long  remaining = 0;
 	unsigned char* data      = NULL;
-	bool           result    = false;
 
+	*out_fullscreen = false;
+	*out_hidden     = false;
 	if (XGetWindowProperty(g_ska.x_display, xwindow, g_ska.net_wm_state, 0, 32,
 	                       False, XA_ATOM, &type, &format, &count, &remaining,
 	                       &data) != Success || data == NULL)
-		return false;
+		return;
 
 	Atom* atoms = (Atom*)data;
 	for (unsigned long i = 0; i < count; i++) {
-		if (atoms[i] == g_ska.net_wm_state_fullscreen) {
-			result = true;
-			break;
-		}
+		if (atoms[i] == g_ska.net_wm_state_fullscreen) *out_fullscreen = true;
+		if (atoms[i] == g_ska.net_wm_state_hidden)     *out_hidden     = true;
 	}
 	XFree(data);
-	return result;
+}
+
+// X11 reports a hidden window three unrelated ways, any of which means occluded
+static void ska_x11_update_occluded(ska_window_t* ref_window) {
+	ska_window_set_occluded(ref_window, ref_window->x_wm_hidden || ref_window->x_wm_unmapped || ref_window->x_obscured);
 }
 
 void ska_x11_window_set_fullscreen(ska_window_t* ref_window, bool fullscreen) {
@@ -1235,12 +1240,23 @@ void ska_x11_pump_events(void) {
 			}
 			break;
 
-		case PropertyNotify:
-			if (xev.xproperty.atom == g_ska.net_wm_state)
-				window->is_fullscreen = ska_x11_read_fullscreen(window->xwindow);
+		case PropertyNotify: {
+			if (xev.xproperty.atom != g_ska.net_wm_state) break;
+			bool hidden = false;
+			ska_x11_read_wm_state(window->xwindow, &window->is_fullscreen, &hidden);
+			if (hidden == window->x_wm_hidden) break;
+
+			window->x_wm_hidden = hidden;
+			event.type             = hidden ? ska_event_window_minimized : ska_event_window_restored;
+			event.window.window_id = window->id;
+			ska_post_event(&event);
+			ska_x11_update_occluded(window);
 			break;
+		}
 
 		case MapNotify:
+			window->x_wm_unmapped = false;
+			ska_x11_update_occluded(window);
 			if (!window->is_visible) {
 				event.type = ska_event_window_shown;
 				event.window.window_id = window->id;
@@ -1249,13 +1265,18 @@ void ska_x11_pump_events(void) {
 			}
 			break;
 
+		// ska_window_hide clears is_visible before unmapping, so a visible
+		// window being unmapped is the WM hiding it, usually to minimize it.
 		case UnmapNotify:
 			if (window->is_visible) {
-				event.type = ska_event_window_hidden;
-				event.window.window_id = window->id;
-				window->is_visible = false;
-				ska_post_event(&event);
+				window->x_wm_unmapped = true;
+				ska_x11_update_occluded(window);
 			}
+			break;
+
+		case VisibilityNotify:
+			window->x_obscured = xev.xvisibility.state == VisibilityFullyObscured;
+			ska_x11_update_occluded(window);
 			break;
 
 		case ClientMessage:
