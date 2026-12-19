@@ -1920,17 +1920,25 @@ bool ska_wl_set_relative_mouse_mode(bool enabled) {
 // Event Pump
 // ============================================================================
 
+// Milliseconds until the held key repeats, 0 when it is due, -1 when no key is
+// repeating.
+static int32_t ska_wl_key_repeat_due_ms(void) {
+	ska_wl_state_t* wl = ska_wl();
+	if (wl->repeat_key == 0 || wl->repeat_rate <= 0 || !wl->keyboard_focus) return -1;
+
+	// Elapsed milliseconds wrap roughly every 49 days, so the comparison has to
+	// be a signed difference; a plain < would stop repeating after a wrap.
+	int32_t until = (int32_t)(wl->repeat_next_ms - ska_time_get_elapsed_ms());
+	return until > 0 ? until : 0;
+}
+
 // The compositor sends one key event per physical press, so held-key repeats
 // are generated here from the rate and delay it advertised.
 static void ska_wl_pump_key_repeat(void) {
 	ska_wl_state_t* wl = ska_wl();
-	if (wl->repeat_key == 0 || wl->repeat_rate <= 0 || !wl->keyboard_focus) return;
+	if (ska_wl_key_repeat_due_ms() != 0) return;
 
-	// Elapsed milliseconds wrap roughly every 49 days, so the comparison has to
-	// be a signed difference; a plain < would stop repeating after a wrap.
-	uint32_t now = ska_time_get_elapsed_ms();
-	if ((int32_t)(now - wl->repeat_next_ms) < 0) return;
-
+	uint32_t now      = ska_time_get_elapsed_ms();
 	uint32_t interval = (uint32_t)(1000 / wl->repeat_rate);
 	if (interval == 0) interval = 1;
 
@@ -1988,6 +1996,41 @@ void ska_wl_pump_events(void) {
 
 	ska_wl_pump_key_repeat();
 	ska_linux_check_file_dialog();
+}
+
+// libdecor needs nothing more: every plugin it ships reads through this
+// display, and libdecor_get_fd is this same socket.
+void ska_wl_wait_events(int32_t timeout_ms) {
+	ska_wl_state_t*    wl      = ska_wl();
+	struct wl_display* display = wl->display;
+
+	int32_t repeat_ms = ska_wl_key_repeat_due_ms();
+	if (repeat_ms >= 0 && (timeout_ms < 0 || repeat_ms < timeout_ms)) timeout_ms = repeat_ms;
+
+	// A dead socket polls as always ready, so only the timeout is left to wait on
+	if (wl->connection_lost) {
+		ska_linux_poll(-1, 0, timeout_ms);
+		ska_wl_pump_events();
+		return;
+	}
+
+	// Events already queued may be the ones the caller is waiting for
+	if (wl_display_prepare_read(display) != 0) {
+		ska_wl_pump_events();
+		return;
+	}
+
+	// A full socket keeps requests back until the compositor reads, so wait
+	// for room too, or they would never reach it.
+	int16_t events = POLLIN;
+	if (wl_display_flush(display) < 0 && errno == EAGAIN) events |= POLLOUT;
+
+	if (ska_linux_poll(wl_display_get_fd(display), events, timeout_ms) & (POLLIN | POLLERR | POLLHUP)) {
+		wl_display_read_events(display);
+	} else {
+		wl_display_cancel_read(display);
+	}
+	ska_wl_pump_events();
 }
 
 // ============================================================================
@@ -2316,6 +2359,7 @@ const ska_linux_vtable_t ska_wl_vtable = {
 	.set_relative_mouse_mode   = ska_wl_set_relative_mouse_mode,
 
 	.pump_events               = ska_wl_pump_events,
+	.wait_events               = ska_wl_wait_events,
 
 	.vk_get_instance_extensions = ska_wl_vk_get_instance_extensions,
 	.vk_create_surface          = ska_wl_vk_create_surface,

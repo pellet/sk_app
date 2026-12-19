@@ -195,14 +195,28 @@ int32_t main(int argc, char** argv) {
 	int32_t counter = 0;
 	static char text_buffer[4096] = "Test copy/paste here.\nTry Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A.\n\nMultiple lines supported.";
 
-	// Main rendering loop
-	uint32_t frame   = 0;
-	bool     running = true;
+	// Main rendering loop. It draws only after events, for long enough that
+	// ImGui settles and shows delayed tooltips (0.4 s), then sleeps.
+	const double redraw_s     = 0.6;
+	uint32_t     frame        = 0;
+	bool         running      = true;
+	bool         backoff      = false;                              // The last acquire failed, so pause before retrying
+	double       redraw_until = ska_time_get_elapsed_s() + redraw_s; // Draws every frame until this time
 	while (running) {
-		ska_event_t event;
+		// With the native window gone (screen off, etc.) or unseen, where
+		// presenting may block, nothing can draw until an event changes that.
+		bool    hidden  = !skr_surface_is_valid(&surface) || ska_window_get_occluded(window);
+		int32_t wait_ms = 0;
+		if      (hidden)                                   wait_ms = -1;
+		else if (backoff)                                  wait_ms = 16;
+		else if (ska_time_get_elapsed_s() >= redraw_until) wait_ms = io->WantTextInput ? 100 : -1; // Keeps a blinking text cursor within 0.1 s
 
-		// Process events
-		while (ska_event_poll(&event)) {
+		// Process events, sleeping in the OS for the first one when there's nothing to draw
+		ska_event_t event;
+		while (ska_event_wait_timeout(&event, wait_ms)) {
+			wait_ms      = 0; // The rest of the queue is polled
+			redraw_until = ska_time_get_elapsed_s() + redraw_s;
+
 			// Pass event to ImGui first
 			ImGui_ImplSkApp_ProcessEvent(&event);
 
@@ -276,10 +290,9 @@ int32_t main(int argc, char** argv) {
 			}
 		}
 
-		// Skip rendering when the native window is gone (screen off, etc.), or
-		// can't be seen, where presenting may block until it's shown again.
+		// Events may have changed this, so check again; a still hidden window
+		// sleeps at the top of the loop.
 		if (!skr_surface_is_valid(&surface) || ska_window_get_occluded(window)) {
-			ska_time_sleep(16);
 			continue;
 		}
 
@@ -358,7 +371,8 @@ int32_t main(int argc, char** argv) {
 			acquire_result = skr_surface_next_tex(&surface, drawable, &render_target);
 		}
 
-		if (acquire_result == skr_acquire_success && render_target) {
+		backoff = acquire_result != skr_acquire_success || !render_target;
+		if (!backoff) {
 			// Upload ImGui mesh data (must be outside render pass)
 			ImGui_ImplSkRenderer_PrepareDrawData();
 
@@ -403,9 +417,9 @@ int32_t main(int argc, char** argv) {
 			// Progress indicator
 			frame++;
 		} else {
-			// Failed to acquire swapchain image (minimized, or an error)
+			// Failed to acquire swapchain image (minimized, or an error). No event
+			// promises a retry will work, so the next wait has a timeout.
 			skr_renderer_frame_end(NULL, 0);
-			ska_time_sleep(16);
 		}
 	}
 

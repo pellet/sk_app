@@ -904,6 +904,14 @@ void ska_platform_pump_events(void) {
 	}
 }
 
+// Input arrives only once the browser has control again, which a wait inside
+// a frame never gives it, so this checks every millisecond as before.
+void ska_platform_wait_events(int32_t timeout_ms) {
+	(void)timeout_ms;
+	ska_time_sleep(1);
+	ska_platform_pump_events();
+}
+
 // ============================================================================
 // Main Loop
 // ============================================================================

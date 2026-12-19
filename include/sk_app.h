@@ -746,15 +746,23 @@ SKA_API bool ska_event_poll(ska_event_t* out_event);
 
 // Wait for an event (blocks until event is available).
 // Equivalent to ska_event_wait_timeout(out_event, -1).
-// Polls with 1ms sleep intervals, so CPU-friendly but not perfectly responsive.
 //
 // @param out_event Pointer to event structure to fill (required, not NULL)
 // @return true if event was retrieved, false on error
 SKA_API bool ska_event_wait(ska_event_t* out_event);
 
 // Wait for an event with timeout.
-// Busy-waits with ska_event_poll() + ska_time_sleep(1ms) until event or timeout.
+// Pumps once like ska_event_poll(), then sleeps in the OS until the window
+// system delivers input, a held key is due to repeat, a file dialog finishes,
+// or the timeout passes, so an idle app costs no CPU while it waits.
 // timeout_ms=0 is equivalent to ska_event_poll(), timeout_ms=-1 waits forever.
+//
+// Platform notes:
+// - Linux (Wayland, X11), Win32, macOS: blocks on the OS
+// - Android: checks every millisecond, since the waiting thread has nothing
+//   to block on
+// - Web: input arrives only between ska_run frames, so a wait inside one
+//   receives nothing new and only runs out its timeout
 //
 // @param out_event Pointer to event structure to fill (required, not NULL)
 // @param timeout_ms Timeout in milliseconds (0 = poll only, -1 = wait forever)

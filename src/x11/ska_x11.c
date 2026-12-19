@@ -14,6 +14,7 @@
 #include <X11/Xresource.h>
 #include <X11/XKBlib.h>
 #include <locale.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -893,18 +894,11 @@ static void ska_x11_press_held(ska_window_id_t window_id) {
 	ska_input_press_held(window_id, held, count);
 }
 
-void ska_x11_pump_events(void) {
-	// File-dialog subprocesses (zenity/kdialog) run independent of our X
-	// connection, so they're still polled in headless runs.
-	if (!g_ska.x_display) {
-		ska_linux_check_file_dialog();
-		return;
-	}
-
-	// Ack resize sync a pump after the configure landed: the app has presented
-	// a frame at the new size in between, which is exactly what the counter
-	// promises the WM. The WM then releases the next configure, pacing an
-	// interactive resize to the frame rate.
+// Ack resize sync a pump after the configure landed: the app has presented
+// a frame at the new size in between, which is exactly what the counter
+// promises the WM. The WM then releases the next configure, pacing an
+// interactive resize to the frame rate.
+static void ska_x11_frame_requests(void) {
 	for (uint32_t i = 0; i < SKA_MAX_WINDOWS; i++) {
 		ska_window_t* win = g_ska.windows[i];
 		if (win && win->x_sync_ack) {
@@ -915,6 +909,19 @@ void ska_x11_pump_events(void) {
 		if (win && win->xwindow && g_x_present_opcode >= 0)
 			XPresentNotifyMSC(g_ska.x_display, win->xwindow, 0, 0, 0, 0);
 	}
+}
+
+// Waits pump without frame_requests: the server answers a NotifyMSC at once,
+// so each would end the next wait, spinning at the round trip rate.
+static void ska_x11_pump(bool frame) {
+	// File-dialog subprocesses (zenity/kdialog) run independent of our X
+	// connection, so they're still polled in headless runs.
+	if (!g_ska.x_display) {
+		ska_linux_check_file_dialog();
+		return;
+	}
+
+	if (frame) ska_x11_frame_requests();
 
 	while (XPending(g_ska.x_display)) {
 		XEvent xev;
@@ -1382,6 +1389,21 @@ void ska_x11_pump_events(void) {
 	ska_linux_check_file_dialog();
 }
 
+void ska_x11_pump_events(void) {
+	ska_x11_pump(true);
+}
+
+// XPending flushes and reads whatever has arrived, so only an empty queue
+// after it leaves the socket to wait on.
+void ska_x11_wait_events(int32_t timeout_ms) {
+	if (!g_ska.x_display) {
+		ska_linux_poll(-1, 0, timeout_ms);
+	} else if (XPending(g_ska.x_display) == 0) {
+		ska_linux_poll(ConnectionNumber(g_ska.x_display), POLLIN, timeout_ms);
+	}
+	ska_x11_pump(false);
+}
+
 /////////////////////////////////////////
 // X11 specific subset of Vulkan header
 /////////////////////////////////////////
@@ -1615,6 +1637,7 @@ const ska_linux_vtable_t ska_x11_vtable = {
 	.set_relative_mouse_mode   = ska_x11_set_relative_mouse_mode,
 
 	.pump_events               = ska_x11_pump_events,
+	.wait_events               = ska_x11_wait_events,
 
 	.vk_get_instance_extensions = ska_x11_vk_get_instance_extensions,
 	.vk_create_surface          = ska_x11_vk_create_surface,

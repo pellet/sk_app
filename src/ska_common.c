@@ -623,6 +623,19 @@ void ska_post_event(const ska_event_t* event) {
 	}
 }
 
+// The dequeue half of ska_event_poll, for waits that pump on their own
+static bool ska_event_take(ska_event_t* out_event) {
+	bool has_event = ska_event_queue_pop(&g_ska.event_queue, out_event);
+	g_ska.event_queue_was_empty = !has_event;
+
+	// Feed text input events to the text queue
+	if (has_event && out_event->type == ska_event_text_input) {
+		ska_text_queue_push_utf8(&g_ska.input_state.text_queue, out_event->text.text);
+	}
+
+	return has_event;
+}
+
 SKA_API bool ska_event_poll(ska_event_t* out_event) {
 	if (!g_ska.initialized || !out_event) {
 		return false;
@@ -641,15 +654,7 @@ SKA_API bool ska_event_poll(ska_event_t* out_event) {
 	// Process platform events first
 	ska_platform_pump_events();
 
-	bool has_event = ska_event_queue_pop(&g_ska.event_queue, out_event);
-	g_ska.event_queue_was_empty = !has_event;
-
-	// Feed text input events to the text queue
-	if (has_event && out_event->type == ska_event_text_input) {
-		ska_text_queue_push_utf8(&g_ska.input_state.text_queue, out_event->text.text);
-	}
-
-	return has_event;
+	return ska_event_take(out_event);
 }
 
 SKA_API bool ska_event_wait(ska_event_t* out_event) {
@@ -661,26 +666,26 @@ SKA_API bool ska_event_wait_timeout(ska_event_t* out_event, int32_t timeout_ms) 
 		return false;
 	}
 
-	uint64_t start = ska_time_get_elapsed_ms();
+	uint64_t deadline_ns = ska_time_get_elapsed_ns() + (uint64_t)(timeout_ms > 0 ? timeout_ms : 0) * 1000000ULL;
+	if (ska_event_poll(out_event)) {
+		return true;
+	}
 
-	while (true) {
-		if (ska_event_poll(out_event)) {
+	while (timeout_ms != 0) {
+		int32_t wait_ms = -1;
+		if (timeout_ms > 0) {
+			uint64_t now_ns = ska_time_get_elapsed_ns();
+			if (now_ns >= deadline_ns) return false;
+			// Rounded up, so the wait never ends short of the deadline
+			wait_ms = (int32_t)((deadline_ns - now_ns + 999999ULL) / 1000000ULL);
+		}
+
+		ska_platform_wait_events(wait_ms);
+		if (ska_event_take(out_event)) {
 			return true;
 		}
-
-		if (timeout_ms == 0) {
-			return false;
-		}
-
-		if (timeout_ms > 0) {
-			uint64_t elapsed = ska_time_get_elapsed_ms() - start;
-			if (elapsed >= (uint64_t)timeout_ms) {
-				return false;
-			}
-		}
-
-		ska_time_sleep(1);
 	}
+	return false;
 }
 
 // ============================================================================

@@ -388,6 +388,7 @@ typedef struct ska_linux_vtable_t {
 	bool  (*set_relative_mouse_mode)  (bool enabled);
 
 	void  (*pump_events)              (void);
+	void  (*wait_events)              (int32_t timeout_ms);
 
 	const char** (*vk_get_instance_extensions)(uint32_t* out_count);
 	bool         (*vk_create_surface)         (const ska_window_t* window, VkInstance instance, VkSurfaceKHR* out_surface);
@@ -403,6 +404,10 @@ extern const ska_linux_vtable_t ska_x11_vtable;
 // Polls the pending zenity/kdialog subprocess. Each backend calls this from
 // pump_events, including on headless paths with no display connection.
 void ska_linux_check_file_dialog(void);
+
+// Sleeps until fd has one of events, the file dialog has output, or timeout_ms
+// passes (-1 for no limit). Returns fd's revents; a negative fd is skipped.
+int32_t ska_linux_poll(int32_t fd, int16_t events, int32_t timeout_ms);
 
 // Layout-independent keysym to scancode mapping, shared because X11 and
 // xkbcommon use identical keysym values.
@@ -494,6 +499,7 @@ typedef struct ska_state_t {
 	HINSTANCE hinstance;
 	WNDCLASSEXW window_class;
 	bool window_class_registered;
+	HANDLE wait_timer; // High resolution timer for wait timeouts, NULL where unsupported
 #endif
 
 #ifdef SKA_PLATFORM_LINUX
@@ -607,6 +613,11 @@ void ska_platform_show_virtual_keyboard(bool visible, ska_text_input_type_ type)
 
 // Platform-specific event processing
 void ska_platform_pump_events(void);
+// Sleeps until the platform has input or timeout_ms passes (-1 for no limit),
+// then pumps it. May queue nothing, so callers loop to their own deadline.
+// Anything pump_events generates without OS input (file dialogs, Wayland key
+// repeat) must also end this wait, or a blocked app sleeps through it.
+void ska_platform_wait_events(int32_t timeout_ms);
 
 // Vulkan support
 const char** ska_platform_vk_get_instance_extensions(uint32_t* out_count);

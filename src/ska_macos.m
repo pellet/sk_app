@@ -789,17 +789,30 @@ bool ska_platform_set_relative_mouse_mode(bool enabled) {
 	return true;
 }
 
-void ska_platform_pump_events(void) {
+// Ends a wait in nextEventMatchingMask, for work that completes off the event queue
+static void ska_macos_wake(void) {
+	NSEvent* event = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+		modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+	[NSApp postEvent:event atStart:NO];
+}
+
+// Waits up to timeout_ms (-1 for no limit) for the first event, then takes
+// whatever else is queued.
+static void ska_macos_pump(int32_t timeout_ms) {
 	@autoreleasepool {
+		NSDate* until = timeout_ms <  0 ? [NSDate distantFuture]
+		              : timeout_ms == 0 ? [NSDate distantPast]
+		              : [NSDate dateWithTimeIntervalSinceNow:timeout_ms / 1000.0];
 		while (true) {
 			NSEvent* nsevent = [NSApp nextEventMatchingMask:NSEventMaskAny
-									untilDate:[NSDate distantPast]
+									untilDate:until
 									inMode:NSDefaultRunLoopMode
 									dequeue:YES];
 
 			if (!nsevent) {
 				break;
 			}
+			until = [NSDate distantPast];
 
 			ska_window_t* window = NULL;
 			if (nsevent.window) {
@@ -1042,6 +1055,14 @@ void ska_platform_pump_events(void) {
 	}
 }
 
+void ska_platform_pump_events(void) {
+	ska_macos_pump(0);
+}
+
+void ska_platform_wait_events(int32_t timeout_ms) {
+	ska_macos_pump(timeout_ms);
+}
+
 /////////////////////////////////////////
 // macOS specific subset of Vulkan header
 /////////////////////////////////////////
@@ -1273,6 +1294,7 @@ bool ska_platform_file_dialog_show(ska_file_dialog_id_t id, const ska_file_dialo
 					g_macos_file_dialog.cancelled = true;
 				}
 				g_macos_file_dialog.completed = true;
+				ska_macos_wake();
 			}];
 		} else {
 			/* Open file or folder */
@@ -1334,6 +1356,7 @@ bool ska_platform_file_dialog_show(ska_file_dialog_id_t id, const ska_file_dialo
 					g_macos_file_dialog.cancelled = true;
 				}
 				g_macos_file_dialog.completed = true;
+				ska_macos_wake();
 			}];
 		}
 

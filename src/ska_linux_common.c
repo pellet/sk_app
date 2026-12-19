@@ -161,6 +161,7 @@ void ska_platform_show_virtual_keyboard(bool visible, ska_text_input_type_ type)
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <poll.h>
 
 // Pending file dialog process
 typedef struct {
@@ -415,6 +416,18 @@ void ska_linux_check_file_dialog(void) {
 
 	// Post the result event
 	ska_file_dialog_result_complete(dialog_result, cancelled);
+}
+
+// The dialog's pipe hangs up as the child exits, so it also wakes the wait
+// that ska_linux_check_file_dialog then reaps.
+int32_t ska_linux_poll(int32_t fd, int16_t events, int32_t timeout_ms) {
+	int32_t       dialog_fd = g_linux_file_dialog.active ? g_linux_file_dialog.pipe_fd : -1;
+	struct pollfd fds[2]    = {
+		{ .fd = fd,        .events = events },
+		{ .fd = dialog_fd, .events = POLLIN },
+	};
+	if (poll(fds, 2, timeout_ms) <= 0) return 0;
+	return fds[0].revents;
 }
 
 // ============================================================================

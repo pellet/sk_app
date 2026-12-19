@@ -12,8 +12,18 @@
 static bool app_frame(void* user_data) {
 	(void)user_data;
 
+#ifdef SKA_PLATFORM_WEB
+	// requestAnimationFrame paces the loop, and input only arrives between frames
+	int32_t wait_ms = 0;
+#else
+	// Nothing to render, so sleep in the OS until there's input
+	int32_t wait_ms = -1;
+#endif
+
 	ska_event_t event;
-	while (ska_event_poll(&event)) {
+	while (ska_event_wait_timeout(&event, wait_ms)) {
+		wait_ms = 0; // The rest of the queue is polled
+
 		switch (event.type) {
 			case ska_event_quit:
 			case ska_event_window_close:
@@ -30,13 +40,8 @@ static bool app_frame(void* user_data) {
 		}
 	}
 
-	// Rendering would go here
-#ifndef SKA_PLATFORM_WEB
-	// Nothing to render, so sleep to avoid busy-waiting. On the web,
-	// requestAnimationFrame paces the loop instead.
-	ska_time_sleep(16);
-#endif
-
+	// Rendering would go here, and an app that renders would poll instead of
+	// waiting for input.
 	return true;
 }
 

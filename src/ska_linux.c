@@ -187,6 +187,10 @@ void ska_platform_pump_events(void) {
 	g_ska.lnx->pump_events();
 }
 
+void ska_platform_wait_events(int32_t timeout_ms) {
+	g_ska.lnx->wait_events(timeout_ms);
+}
+
 const char** ska_platform_vk_get_instance_extensions(uint32_t* out_count) {
 	return g_ska.lnx->vk_get_instance_extensions(out_count);
 }

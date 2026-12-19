@@ -269,12 +269,19 @@ int32_t main(int32_t argc, char** argv) {
 	uint32_t frame        = 0;
 	double   start_time   = ska_time_get_elapsed_s();
 	bool     running      = true;
+	bool     backoff      = false; // The last acquire failed, so pause before retrying
 
 	while (running) {
-		ska_event_t event;
+		// With the native window gone (screen off, etc.) or unseen, where
+		// presenting may block, nothing can draw until an event changes that.
+		bool    idle    = !skr_surface_is_valid(&surface) || ska_window_get_occluded(window);
+		int32_t wait_ms = idle ? -1 : backoff ? 16 : 0;
 
-		// Process events
-		while (ska_event_poll(&event)) {
+		// Process events, sleeping in the OS for the first one when there's nothing to draw
+		ska_event_t event;
+		while (ska_event_wait_timeout(&event, wait_ms)) {
+			wait_ms = 0; // The rest of the queue is polled
+
 			switch (event.type) {
 				case ska_event_quit:
 				case ska_event_window_close:
@@ -371,10 +378,9 @@ int32_t main(int32_t argc, char** argv) {
 			}
 		}
 
-		// Skip rendering when the native window is gone (screen off, etc.), or
-		// can't be seen, where presenting may block until it's shown again.
+		// Events may have changed this, so check again; a still idle window
+		// sleeps at the top of the loop.
 		if (!skr_surface_is_valid(&surface) || ska_window_get_occluded(window)) {
-			ska_time_sleep(16);
 			continue;
 		}
 
@@ -441,7 +447,8 @@ int32_t main(int32_t argc, char** argv) {
 			acquire_result = skr_surface_next_tex(&surface, size, &render_target);
 		}
 
-		if (acquire_result == skr_acquire_success && render_target) {
+		backoff = acquire_result != skr_acquire_success || !render_target;
+		if (!backoff) {
 			// Set up and submit render pass
 			skr_pass_t pass = {
 				.color            = render_target,
@@ -470,9 +477,9 @@ int32_t main(int32_t argc, char** argv) {
 				printf("[RENDER] Frame %u (%.1f FPS)\n", frame, frame / time);
 			}
 		} else {
-			// Failed to acquire swapchain image (minimized, or an error)
+			// Failed to acquire swapchain image (minimized, or an error). No event
+			// promises a retry will work, so the next wait has a timeout.
 			skr_renderer_frame_end(NULL, 0);
-			ska_time_sleep(16);
 		}
 
 		// Clear render list for next frame

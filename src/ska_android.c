@@ -1600,6 +1600,14 @@ void ska_platform_pump_events(void) {
 	// because the user thread doesn't have a looper attached.
 }
 
+// The looper thread queues events with no wakeup to block on, so a wait
+// still checks every millisecond.
+void ska_platform_wait_events(int32_t timeout_ms) {
+	(void)timeout_ms;
+	ska_time_sleep(1);
+	ska_platform_pump_events();
+}
+
 /////////////////////////////////////////
 // Android specific subset of Vulkan header
 /////////////////////////////////////////

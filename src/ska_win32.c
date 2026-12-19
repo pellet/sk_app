@@ -244,6 +244,9 @@ typedef BOOL (WINAPI *PFN_SetProcessDpiAwarenessContext)(void*);
 // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = ((DPI_AWARENESS_CONTEXT)-4)
 #define SKA_DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((void*)(intptr_t)-4)
 
+// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, Windows 10 1803+, which older SDKs lack
+#define SKA_CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+
 static LRESULT CALLBACK ska_win32_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 	ska_window_t* window = ska_find_window_by_hwnd(hwnd);
 	if (!window && msg != WM_CREATE) {
@@ -649,10 +652,17 @@ bool ska_platform_init(void) {
 	// Initialize scancode table
 	ska_init_scancode_table();
 
+	// NULL before Windows 10 1803, where waits fall back to plain timeouts
+	g_ska.wait_timer = CreateWaitableTimerExW(NULL, NULL, SKA_CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+
 	return true;
 }
 
 void ska_platform_shutdown(void) {
+	if (g_ska.wait_timer) {
+		CloseHandle(g_ska.wait_timer);
+		g_ska.wait_timer = NULL;
+	}
 	if (g_ska.window_class_registered) {
 		UnregisterClassW(L"ska_window", g_ska.hinstance);
 		g_ska.window_class_registered = false;
@@ -1510,6 +1520,24 @@ static void ska_win32_check_file_dialog(void) {
 
 	// Post result
 	ska_file_dialog_result_complete(result, g_win32_file_dialog.cancelled);
+}
+
+// The dialog thread's handle signals as it exits, after its result is stored.
+// A high resolution timer carries the timeout: a plain wait rounds up to the 15.6 ms tick.
+void ska_platform_wait_events(int32_t timeout_ms) {
+	HANDLE handles[2];
+	DWORD  count   = 0;
+	DWORD  wait_ms = timeout_ms < 0 ? INFINITE : (DWORD)timeout_ms;
+	if (g_win32_file_dialog.active) handles[count++] = g_win32_file_dialog.thread;
+
+	LARGE_INTEGER due = { .QuadPart = -(LONGLONG)timeout_ms * 10000 }; // Negative is relative, in 100 ns units
+	if (timeout_ms > 0 && g_ska.wait_timer && SetWaitableTimer(g_ska.wait_timer, &due, 0, NULL, NULL, FALSE)) {
+		handles[count++] = g_ska.wait_timer;
+		wait_ms          = INFINITE;
+	}
+
+	MsgWaitForMultipleObjectsEx(count, handles, wait_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+	ska_platform_pump_events();
 }
 
 // ============================================================================
