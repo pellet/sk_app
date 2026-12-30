@@ -1130,6 +1130,7 @@ bool ska_platform_vk_create_surface(const ska_window_t* window, VkInstance insta
 
 		/* Create a CAMetalLayer and set it as the view's layer */
 		CAMetalLayer* metal_layer = [CAMetalLayer layer];
+		metal_layer.contentsScale = [(NSWindow*)window->ns_window backingScaleFactor];
 		[nsview setWantsLayer:YES];
 		[nsview setLayer:metal_layer];
 
